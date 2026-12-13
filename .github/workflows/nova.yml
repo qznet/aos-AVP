@@ -5,6 +5,7 @@ on:
     branches: [ nova ]
   pull_request:
     branches: [ nova ]
+  workflow_dispatch:
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,4 +37,10 @@ jobs:
     - name: build
       run: |
         cd nova/Video
-        ./gradlew aNR
+        ./gradlew aNR -PabiFilter=armeabi-v7a
+    - name: upload apk
+      uses: actions/upload-artifact@v4
+      with:
+        name: nova-dpad-speed-apk
+        path: nova/Video/build/outputs/apk/noamazon/release/*.apk
+        if-no-files-found: error
