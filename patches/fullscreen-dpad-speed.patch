@@ -1,0 +1,148 @@
+diff --git a/build.gradle b/build.gradle
+index 94763ff..7b18d69 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -216,7 +216,12 @@ android {
+         abi {
+             enable = true
+             reset()
+-            include 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
++            if (project.hasProperty("abiFilter")) {
++                // Test/CI builds only need the 32-bit TV ABI; Release builds keep all ABIs.
++                include project.property("abiFilter").toString()
++            } else {
++                include 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
++            }
+             if (project.hasProperty("universal")) {
+                 // universal if for fdroid now with specific version(Name|Code) and oneapk for amazon
+                 enable = false
+diff --git a/src/main/java/com/archos/mediacenter/video/player/PlayerController.java b/src/main/java/com/archos/mediacenter/video/player/PlayerController.java
+index f3b30e5..163ae1e 100644
+--- a/src/main/java/com/archos/mediacenter/video/player/PlayerController.java
++++ b/src/main/java/com/archos/mediacenter/video/player/PlayerController.java
+@@ -2509,6 +2509,90 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
+         return mControlBar.isFocused() || mVolumeBar.isFocused();
+     }
+ 
++    // Fullscreen DPAD up/down: short press steps playback speed by 0.1, long press keeps
++    // the original TV menu (UP) / control bar (DOWN) behaviour.
++    private static final long DPAD_LONG_PRESS_DELAY_MS = 500;
++    private final Handler mDpadLongPressHandler = new Handler(Looper.getMainLooper());
++    private final Runnable mDpadLongPressRunnable = new Runnable() {
++        @Override
++        public void run() {
++            if (!mDpadLongPressPending) return;
++            mDpadLongPressTriggered = true;
++            if (mDpadLongPressKeyCode == KeyEvent.KEYCODE_DPAD_UP) {
++                showPlayerTVMenu();
++            } else {
++                showControlBar();
++            }
++        }
++    };
++    private boolean mDpadLongPressPending;
++    private boolean mDpadLongPressTriggered;
++    private int mDpadLongPressKeyCode;
++
++    private void showPlayerTVMenu() {
++        if (mControllerViewLeft == null) return;
++        if (!mTVMenuAdapter.isCreated() && mContext instanceof PlayerActivity) {
++            ((PlayerActivity) mContext).createPlayerTVMenu();
++        }
++        if (!isTVMenuDisplayed) {
++            if (mContext instanceof PlayerActivity) ((PlayerActivity) mContext).refreshFormatMenu();
++            showTVMenu(true);
++        }
++    }
++
++    private void stepFullscreenAudioSpeed(float delta) {
++        if (PlayerService.sPlayerService == null) return;
++        PlayerService.sPlayerService.stepAudioSpeedBy(delta);
++        showAudioSpeedOSD(PlayerService.sPlayerService.getAudioSpeed());
++    }
++
++    /**
++     * @return true when the DPAD up/down event has been consumed.
++     */
++    private boolean handleFullscreenDpadSpeedKey(int keyCode, KeyEvent event) {
++        if (isTVMenuDisplayed) {
++            // A long press on UP may have opened the menu; consume its key-up and reset state.
++            if (event.getAction() == KeyEvent.ACTION_UP && mDpadLongPressPending) {
++                mDpadLongPressPending = false;
++                mDpadLongPressTriggered = false;
++                mDpadLongPressHandler.removeCallbacksAndMessages(null);
++                return true;
++            }
++            return false;
++        }
++
++        if (event.getAction() == KeyEvent.ACTION_DOWN) {
++            if (event.getRepeatCount() == 0) {
++                mDpadLongPressPending = true;
++                mDpadLongPressTriggered = false;
++                mDpadLongPressKeyCode = keyCode;
++                mDpadLongPressHandler.removeCallbacksAndMessages(null);
++                mDpadLongPressHandler.postDelayed(mDpadLongPressRunnable, DPAD_LONG_PRESS_DELAY_MS);
++            }
++            // Swallow the press and its repeats until release.
++            return true;
++        }
++
++        if (event.getAction() == KeyEvent.ACTION_UP && mDpadLongPressPending) {
++            mDpadLongPressPending = false;
++            mDpadLongPressHandler.removeCallbacksAndMessages(null);
++            boolean wasLongPress = mDpadLongPressTriggered;
++            mDpadLongPressTriggered = false;
++            if (wasLongPress) return true;
++
++            if (VideoPreferencesCommon.isAudioSpeedEnabled(mContext)
++                    && Player.sPlayer != null && Player.sPlayer.isInPlaybackState()) {
++                stepFullscreenAudioSpeed(keyCode == KeyEvent.KEYCODE_DPAD_UP ? 0.1f : -0.1f);
++                return true;
++            }
++            // Playback speed disabled (or not playing): keep the original short-press action.
++            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) showPlayerTVMenu();
++            else showControlBar();
++            return true;
++        }
++        return false;
++    }
++
+     public boolean onKey(int keyCode, KeyEvent event) {
+         if (log.isDebugEnabled()) log.debug("onKey()");
+         if (mLastTouchEventTime == event.getEventTime()) {
+@@ -2519,7 +2603,12 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
+             return true;
+         }
+         switchMode(true);
+-        
++
++        if ((keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
++                && handleFullscreenDpadSpeedKey(keyCode, event)) {
++            return true;
++        }
++
+         if (isTVMenuDisplayed) {
+             if (event.getAction() == KeyEvent.ACTION_DOWN && mTVMenuAdapter != null) {
+                 switch(keyCode) {
+diff --git a/src/main/java/com/archos/mediacenter/video/player/PlayerService.java b/src/main/java/com/archos/mediacenter/video/player/PlayerService.java
+index 010be64..4141006 100644
+--- a/src/main/java/com/archos/mediacenter/video/player/PlayerService.java
++++ b/src/main/java/com/archos/mediacenter/video/player/PlayerService.java
+@@ -3158,6 +3158,16 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
+         setAudioSpeed(speed < mAudioSpeedMin ? mAudioSpeedMin : speed, false);
+     }
+ 
++    /**
++     * Step the playback speed in 0.1 increments, e.g. from the fullscreen DPAD up/down keys.
++     * The result is snapped to the 0.1 grid and clamped to the same range as the existing
++     * increment/decrement helpers so the picker and all key bindings stay in sync.
++     */
++    public void stepAudioSpeedBy(float delta) {
++        float speed = Math.round((mAudioSpeed + delta) * 10f) / 10f;
++        setAudioSpeed(Math.max(mAudioSpeedMin, Math.min(mAudioSpeedMax, speed)), false);
++    }
++
+     public void setAudioSpeed(float speed, boolean force) {
+         boolean speedChanged = speed != mAudioSpeed || force;
+         if (speedChanged && VideoPreferencesCommon.isAudioSpeedEnabled(mPreferences) &&
