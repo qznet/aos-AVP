@@ -58,7 +58,7 @@ jobs:
       run: |
         set -e
         SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-        APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -path '*/bin/apksigner' 2>/dev/null | sort -V | tail -n 1)"
+        APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 3 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
         if [ -z "$APKSIGNER" ]; then echo "apksigner not found in $SDK_ROOT/build-tools"; exit 1; fi
         echo "$KS_B64" | base64 -d > "$GITHUB_WORKSPACE/nova-ci.jks"
         APK="$(find nova/Video/build/outputs/apk/noamazon/release -name '*.apk' -type f | head -n 1)"
