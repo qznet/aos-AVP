@@ -16,11 +16,30 @@ index 94763ff..7b18d69 100644
              if (project.hasProperty("universal")) {
                  // universal if for fdroid now with specific version(Name|Code) and oneapk for amazon
                  enable = false
+diff --git a/src/main/java/com/archos/mediacenter/video/player/PlayerActivity.java b/src/main/java/com/archos/mediacenter/video/player/PlayerActivity.java
+index 2453b51..c49d9b9 100644
+--- a/src/main/java/com/archos/mediacenter/video/player/PlayerActivity.java
++++ b/src/main/java/com/archos/mediacenter/video/player/PlayerActivity.java
+@@ -1643,6 +1643,14 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
+     public boolean onKeyUp(int keyCode, KeyEvent event) {
+         boolean handled = false;
+         if (!mStopped && (mPlayerController!=null)) {
++            // Fullscreen DPAD_UP/DOWN speed keys: the ACTION_DOWN was consumed by
++            // PlayerController.onKey, which armed a long-press timer. PlayerActivity normally
++            // strips UP/DOWN from onKeyUp because they are focus-navigation keys; forward the
++            // ACTION_UP here so the short-press speed step (or long-press cancel) can run.
++            if (!handled && (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
++                    && mPlayerController.isFullscreenDpadSpeedPending(keyCode)) {
++                handled = mPlayerController.onKey(keyCode, event);
++            }
+             // Send key event to PlayerController if it (its place-holder actually) has the focus
+             // Only keep keys used for focus navigation (because this is not handled by PlayerController)
+             if (!handled && mPlayerControllerPlaceholder.hasFocus() && !isKeyUsedForFocusNavigation(keyCode)) {
 diff --git a/src/main/java/com/archos/mediacenter/video/player/PlayerController.java b/src/main/java/com/archos/mediacenter/video/player/PlayerController.java
-index f3b30e5..163ae1e 100644
+index f3b30e5..4e94ad5 100644
 --- a/src/main/java/com/archos/mediacenter/video/player/PlayerController.java
 +++ b/src/main/java/com/archos/mediacenter/video/player/PlayerController.java
-@@ -2509,6 +2509,90 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
+@@ -2509,6 +2509,99 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
          return mControlBar.isFocused() || mVolumeBar.isFocused();
      }
  
@@ -108,10 +127,19 @@ index f3b30e5..163ae1e 100644
 +        return false;
 +    }
 +
++    /**
++     * @return true while a fullscreen DPAD_UP/DOWN press is waiting for its ACTION_UP.
++     * PlayerActivity uses this to forward the ACTION_UP even though UP/DOWN are normally
++     * reserved for focus navigation and are filtered out of onKeyUp().
++     */
++    public boolean isFullscreenDpadSpeedPending(int keyCode) {
++        return mDpadLongPressPending && mDpadLongPressKeyCode == keyCode;
++    }
++
      public boolean onKey(int keyCode, KeyEvent event) {
          if (log.isDebugEnabled()) log.debug("onKey()");
          if (mLastTouchEventTime == event.getEventTime()) {
-@@ -2519,7 +2603,12 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
+@@ -2519,7 +2612,12 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
              return true;
          }
          switchMode(true);
